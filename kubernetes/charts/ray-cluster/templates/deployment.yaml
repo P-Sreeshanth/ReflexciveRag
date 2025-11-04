@@ -1,0 +1,264 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}-head
+  labels:
+    {{- include "ray-cluster.labels" . | nindent 4 }}
+    component: head
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}-worker
+  labels:
+    {{- include "ray-cluster.labels" . | nindent 4 }}
+    component: worker
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}
+rules:
+- apiGroups: [""]
+  resources: ["pods", "pods/exec", "services"]
+  verbs: ["get", "list", "watch", "create", "delete", "patch"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["get", "list", "watch", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "ray-cluster.fullname" . }}
+subjects:
+- kind: ServiceAccount
+  name: {{ include "ray-cluster.fullname" . }}-head
+- kind: ServiceAccount
+  name: {{ include "ray-cluster.fullname" . }}-worker
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}-head
+  labels:
+    {{- include "ray-cluster.labels" . | nindent 4 }}
+    component: head
+spec:
+  type: {{ .Values.headNode.service.type }}
+  ports:
+  - name: client
+    port: {{ .Values.headNode.service.clientPort }}
+    targetPort: 10001
+  - name: dashboard
+    port: {{ .Values.headNode.service.dashboardPort }}
+    targetPort: 8265
+  - name: metrics
+    port: 8080
+    targetPort: 8080
+  selector:
+    {{- include "ray-cluster.selectorLabels" . | nindent 4 }}
+    component: head
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}-head
+  labels:
+    {{- include "ray-cluster.labels" . | nindent 4 }}
+    component: head
+spec:
+  replicas: {{ .Values.replicaCount.head }}
+  selector:
+    matchLabels:
+      {{- include "ray-cluster.selectorLabels" . | nindent 6 }}
+      component: head
+  template:
+    metadata:
+      labels:
+        {{- include "ray-cluster.selectorLabels" . | nindent 8 }}
+        component: head
+    spec:
+      serviceAccountName: {{ include "ray-cluster.fullname" . }}-head
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+      - name: ray-head
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command: ["/bin/bash", "-c"]
+        args:
+        - |
+          ray start --head \
+            --port=6379 \
+            --dashboard-host=0.0.0.0 \
+            --dashboard-port=8265 \
+            --metrics-export-port=8080 \
+            --num-cpus={{ .Values.rayConfig.numCpus }} \
+            --object-store-memory={{ .Values.rayConfig.objectStoreMemory }} \
+            --block
+        ports:
+        - containerPort: 6379
+          name: gcs
+        - containerPort: 8265
+          name: dashboard
+        - containerPort: 8080
+          name: metrics
+        - containerPort: 10001
+          name: client
+        env:
+        {{- toYaml .Values.env | nindent 8 }}
+        resources:
+          {{- toYaml .Values.headNode.resources | nindent 10 }}
+        livenessProbe:
+          httpGet:
+            path: /api/version
+            port: 8265
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /api/version
+            port: 8265
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        {{- if .Values.storage.enabled }}
+        volumeMounts:
+        - name: model-storage
+          mountPath: {{ .Values.storage.mountPath }}
+        {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.headNode.nodeSelector | nindent 8 }}
+      {{- if .Values.storage.enabled }}
+      volumes:
+      - name: model-storage
+        persistentVolumeClaim:
+          claimName: {{ include "ray-cluster.fullname" . }}-storage
+      {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}-worker
+  labels:
+    {{- include "ray-cluster.labels" . | nindent 4 }}
+    component: worker
+spec:
+  replicas: {{ .Values.workerNode.replicas }}
+  selector:
+    matchLabels:
+      {{- include "ray-cluster.selectorLabels" . | nindent 6 }}
+      component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "ray-cluster.selectorLabels" . | nindent 8 }}
+        component: worker
+    spec:
+      serviceAccountName: {{ include "ray-cluster.fullname" . }}-worker
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+      - name: ray-worker
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command: ["/bin/bash", "-c"]
+        args:
+        - |
+          ray start --address={{ include "ray-cluster.fullname" . }}-head:6379 \
+            --num-cpus={{ .Values.rayConfig.numCpus }} \
+            --num-gpus={{ .Values.rayConfig.numGpus }} \
+            --object-store-memory={{ .Values.rayConfig.objectStoreMemory }} \
+            --metrics-export-port=8080 \
+            --block
+        ports:
+        - containerPort: 8080
+          name: metrics
+        env:
+        {{- toYaml .Values.env | nindent 8 }}
+        resources:
+          {{- toYaml .Values.workerNode.resources | nindent 10 }}
+        livenessProbe:
+          exec:
+            command:
+            - bash
+            - -c
+            - "ray status"
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        {{- if .Values.storage.enabled }}
+        volumeMounts:
+        - name: model-storage
+          mountPath: {{ .Values.storage.mountPath }}
+        {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.workerNode.nodeSelector | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.workerNode.tolerations | nindent 8 }}
+      {{- if .Values.storage.enabled }}
+      volumes:
+      - name: model-storage
+        persistentVolumeClaim:
+          claimName: {{ include "ray-cluster.fullname" . }}-storage
+      {{- end }}
+{{- if .Values.storage.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}-storage
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: {{ .Values.storage.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}
+{{- end }}
+{{- if .Values.workerNode.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}-worker
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "ray-cluster.fullname" . }}-worker
+  minReplicas: {{ .Values.workerNode.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.workerNode.autoscaling.maxReplicas }}
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: {{ .Values.workerNode.autoscaling.targetCPUUtilizationPercentage }}
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: {{ .Values.workerNode.autoscaling.targetMemoryUtilizationPercentage }}
+{{- end }}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "ray-cluster.fullname" . }}
+  labels:
+    {{- include "ray-cluster.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "ray-cluster.selectorLabels" . | nindent 6 }}
+  endpoints:
+  - port: metrics
+    interval: {{ .Values.monitoring.serviceMonitor.interval }}
+    path: /metrics
+{{- end }}

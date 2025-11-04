@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Chart
+name: ray-cluster
+description: A Helm chart for deploying Ray cluster for distributed ML serving
+type: application
+version: 1.0.0
+appVersion: "2.9.0"
+keywords:
+  - ray
+  - machine-learning
+  - distributed-computing
+  - gpu
+maintainers:
+  - name: ML Platform Team
+    email: ml-platform@reflexive-rag.io

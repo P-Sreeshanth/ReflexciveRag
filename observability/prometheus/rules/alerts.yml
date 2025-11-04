@@ -1,0 +1,208 @@
+groups:
+  - name: rag_performance
+    interval: 30s
+    rules:
+      # Model inference latency
+      - alert: HighInferenceLatency
+        expr: histogram_quantile(0.99, rate(ray_serve_deployment_processing_latency_ms_bucket[5m])) > 200
+        for: 5m
+        labels:
+          severity: warning
+          component: model-serving
+        annotations:
+          summary: "High inference latency detected"
+          description: "P99 latency is {{ $value }}ms (threshold: 200ms) for {{ $labels.deployment }}"
+
+      - alert: CriticalInferenceLatency
+        expr: histogram_quantile(0.99, rate(ray_serve_deployment_processing_latency_ms_bucket[5m])) > 500
+        for: 2m
+        labels:
+          severity: critical
+          component: model-serving
+        annotations:
+          summary: "Critical inference latency"
+          description: "P99 latency is {{ $value }}ms (threshold: 500ms) for {{ $labels.deployment }}"
+
+      # GPU utilization
+      - alert: LowGPUUtilization
+        expr: DCGM_FI_DEV_GPU_UTIL < 30
+        for: 15m
+        labels:
+          severity: info
+          component: gpu
+        annotations:
+          summary: "Low GPU utilization"
+          description: "GPU {{ $labels.gpu }} utilization is {{ $value }}% (consider scaling down)"
+
+      - alert: HighGPUUtilization
+        expr: DCGM_FI_DEV_GPU_UTIL > 90
+        for: 5m
+        labels:
+          severity: warning
+          component: gpu
+        annotations:
+          summary: "High GPU utilization"
+          description: "GPU {{ $labels.gpu }} utilization is {{ $value }}% (consider scaling up)"
+
+      # GPU memory
+      - alert: GPUMemoryPressure
+        expr: (DCGM_FI_DEV_FB_USED / DCGM_FI_DEV_FB_FREE) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+          component: gpu
+        annotations:
+          summary: "GPU memory pressure"
+          description: "GPU {{ $labels.gpu }} memory usage at {{ $value }}%"
+
+      # Context retrieval performance
+      - alert: SlowContextRetrieval
+        expr: histogram_quantile(0.95, rate(context_retrieval_latency_seconds_bucket[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          component: retrieval
+        annotations:
+          summary: "Slow context retrieval"
+          description: "P95 retrieval latency is {{ $value }}s (threshold: 100ms)"
+
+      # Model accuracy drift
+      - alert: ModelAccuracyDrift
+        expr: abs(avg_over_time(model_accuracy[1h]) - avg_over_time(model_accuracy[24h])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          component: ml-ops
+        annotations:
+          summary: "Model accuracy drift detected"
+          description: "Model accuracy has drifted by {{ $value }} in the last hour"
+
+      # Request rate anomaly
+      - alert: RequestRateAnomaly
+        expr: abs(rate(ray_serve_num_http_requests[5m]) - avg_over_time(rate(ray_serve_num_http_requests[5m])[1h:5m])) / avg_over_time(rate(ray_serve_num_http_requests[5m])[1h:5m]) > 0.5
+        for: 5m
+        labels:
+          severity: info
+          component: api
+        annotations:
+          summary: "Unusual request rate pattern"
+          description: "Request rate deviated by {{ $value | humanizePercentage }} from normal"
+
+  - name: infrastructure
+    interval: 30s
+    rules:
+      # Node health
+      - alert: NodeNotReady
+        expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Kubernetes node not ready"
+          description: "Node {{ $labels.node }} has been unready for more than 5 minutes"
+
+      # Pod crash loop
+      - alert: PodCrashLooping
+        expr: rate(kube_pod_container_status_restarts_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "Pod is crash looping"
+          description: "Pod {{ $labels.namespace }}/{{ $labels.pod }} is restarting frequently"
+
+      # Disk space
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 15
+        for: 10m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "Low disk space"
+          description: "Node {{ $labels.node }} has less than 15% disk space available"
+
+      # Memory pressure
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 90
+        for: 10m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High memory usage"
+          description: "Node {{ $labels.node }} memory usage is at {{ $value }}%"
+
+  - name: ml_ops
+    interval: 60s
+    rules:
+      # Vector store sync lag
+      - alert: VectorStoreSyncLag
+        expr: time() - vector_store_last_sync_timestamp > 3600
+        for: 5m
+        labels:
+          severity: warning
+          component: vector-store
+        annotations:
+          summary: "Vector store sync lag"
+          description: "Vector store hasn't synced in {{ $value | humanizeDuration }}"
+
+      # Embedding staleness
+      - alert: EmbeddingsStale
+        expr: embedding_age_days > 30
+        for: 1h
+        labels:
+          severity: info
+          component: embeddings
+        annotations:
+          summary: "Embeddings are stale"
+          description: "Embeddings are {{ $value }} days old (threshold: 30 days)"
+
+      # Training job failure
+      - alert: TrainingJobFailed
+        expr: kubeflow_pipeline_run_status{status="Failed"} > 0
+        for: 1m
+        labels:
+          severity: critical
+          component: ml-ops
+        annotations:
+          summary: "Training job failed"
+          description: "Pipeline {{ $labels.pipeline_name }} failed"
+
+  - name: application
+    interval: 30s
+    rules:
+      # Error rate
+      - alert: HighErrorRate
+        expr: rate(ray_serve_num_http_error_requests[5m]) / rate(ray_serve_num_http_requests[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: api
+        annotations:
+          summary: "High error rate"
+          description: "Error rate is {{ $value | humanizePercentage }} (threshold: 5%)"
+
+      # Service availability
+      - alert: ServiceDown
+        expr: up{job="ray-cluster"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: model-serving
+        annotations:
+          summary: "Service is down"
+          description: "Service {{ $labels.job }} is unreachable"
+
+      # Queue depth
+      - alert: HighQueueDepth
+        expr: ray_serve_deployment_queued_queries > 100
+        for: 5m
+        labels:
+          severity: warning
+          component: model-serving
+        annotations:
+          summary: "High request queue depth"
+          description: "Queue depth is {{ $value }} for {{ $labels.deployment }}"

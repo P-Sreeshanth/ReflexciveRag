@@ -1,0 +1,56 @@
+# Example terraform.tfvars configuration
+# Copy this file to terraform.tfvars and adjust values for your environment
+
+# AWS Configuration
+aws_region  = "us-west-2"
+environment = "dev"
+
+# Cluster Configuration
+project_name    = "reflexive-rag"
+cluster_version = "1.28"
+
+# Network Configuration
+vpc_cidr           = "10.0.0.0/16"
+availability_zones = ["us-west-2a", "us-west-2b", "us-west-2c"]
+
+# CPU Node Group
+cpu_node_instance_types = ["t3.xlarge"]
+cpu_node_desired_size   = 3
+cpu_node_min_size       = 2
+cpu_node_max_size       = 10
+
+# GPU Node Group (for ML inference)
+gpu_node_instance_types = ["g4dn.xlarge"]  # NVIDIA T4 GPU
+gpu_node_desired_size   = 2
+gpu_node_min_size       = 1
+gpu_node_max_size       = 5
+
+# Memory-Optimized Node Group (for vector stores)
+memory_node_instance_types = ["r5.2xlarge"]
+memory_node_desired_size   = 2
+memory_node_min_size       = 1
+memory_node_max_size       = 5
+
+# Observability Stack
+enable_prometheus = true
+enable_grafana    = true
+enable_loki       = true
+enable_jaeger     = true
+
+# Security
+enable_vault = true
+allowed_cidr_blocks = [
+  "10.0.0.0/8",    # Internal network
+  # "YOUR_OFFICE_IP/32"  # Add your office IP
+]
+
+# MLOps
+enable_kubeflow = true
+enable_mlflow   = true
+
+# Additional Tags
+additional_tags = {
+  Owner       = "ml-platform-team"
+  CostCenter  = "engineering"
+  Compliance  = "soc2"
+}

@@ -1,0 +1,161 @@
+# Default values for ray-cluster
+replicaCount:
+  head: 1
+  worker: 2
+
+image:
+  repository: rayproject/ray
+  pullPolicy: IfNotPresent
+  tag: "2.9.0-gpu"
+
+headNode:
+  resources:
+    limits:
+      cpu: "2"
+      memory: "8Gi"
+    requests:
+      cpu: "1"
+      memory: "4Gi"
+  
+  # Head node doesn't need GPU
+  nodeSelector:
+    workload-type: cpu
+  
+  service:
+    type: ClusterIP
+    port: 8265
+    clientPort: 10001
+    dashboardPort: 8265
+  
+  annotations: {}
+
+workerNode:
+  replicas: 2
+  
+  resources:
+    limits:
+      cpu: "4"
+      memory: "16Gi"
+      nvidia.com/gpu: "1"
+    requests:
+      cpu: "2"
+      memory: "8Gi"
+      nvidia.com/gpu: "1"
+  
+  # GPU workers
+  nodeSelector:
+    workload-type: gpu
+  
+  tolerations:
+    - key: "nvidia.com/gpu"
+      operator: "Equal"
+      value: "true"
+      effect: "NoSchedule"
+  
+  # Autoscaling configuration
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+
+# Ray configuration
+rayConfig:
+  # Number of CPUs per worker
+  numCpus: 4
+  # Number of GPUs per worker
+  numGpus: 1
+  # Object store memory
+  objectStoreMemory: "4GB"
+  # Enable GPU support
+  enableGpu: true
+
+# Service configuration
+service:
+  type: ClusterIP
+  annotations: {}
+
+# Ingress configuration
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  hosts:
+    - host: ray.reflexive-rag.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: ray-tls
+      hosts:
+        - ray.reflexive-rag.local
+
+# Monitoring
+monitoring:
+  enabled: true
+  prometheusPort: 8080
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+
+# Storage for model artifacts
+storage:
+  enabled: true
+  storageClass: "gp3"
+  size: "100Gi"
+  mountPath: "/mnt/models"
+
+# Security context
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+
+podSecurityContext:
+  fsGroup: 1000
+
+# Environment variables
+env:
+  - name: RAY_GRAFANA_HOST
+    value: "http://grafana.monitoring.svc.cluster.local:3000"
+  - name: RAY_PROMETHEUS_HOST
+    value: "http://prometheus.monitoring.svc.cluster.local:9090"
+
+# Additional labels
+labels: {}
+
+# Additional annotations
+annotations: {}
+
+# Pod disruption budget
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Network policy
+networkPolicy:
+  enabled: true
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            name: model-serving
+      ports:
+      - protocol: TCP
+        port: 8265
+      - protocol: TCP
+        port: 10001
+  egress:
+    - to:
+      - namespaceSelector: {}
+      ports:
+      - protocol: TCP
+        port: 443
+      - protocol: TCP
+        port: 80
